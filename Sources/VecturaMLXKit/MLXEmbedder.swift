@@ -68,6 +68,9 @@ public actor MLXEmbedder: VecturaEmbedder {
       let inputs = texts.map {
         tokenizer.encode(text: $0, addSpecialTokens: true)
       }
+      if let index = inputs.firstIndex(where: \.isEmpty) {
+        throw VecturaError.invalidInput("Text at index \(index) produced no tokens")
+      }
       let batchPlans: [EmbeddingBatchPlan]
       if self.adaptiveBatchingEnabled {
         batchPlans = EmbeddingBatchPlanner.makePlans(tokenizedInputs: inputs)
@@ -110,7 +113,6 @@ public actor MLXEmbedder: VecturaEmbedder {
         })
         let tokenTypes = MLXArray.zeros(like: padded)
 
-        // Call model to get outputs
         let outputs = model(
           padded,
           positionIds: nil,
@@ -125,25 +127,21 @@ public actor MLXEmbedder: VecturaEmbedder {
           normalize: true,
           applyLayerNorm: true
         )
-        pooled.eval()
-
-        // Handle both 2D [batch, dim] and 3D [batch, seq, dim] shapes
         let finalEmbeddings: MLXArray
         switch pooled.ndim {
         case 2:
-          // Expected shape: [batch, dimension]
           finalEmbeddings = pooled
-
-        case 3:
-          // Fallback: pooling returned sequence embeddings [batch, seq, dim]
-          // Apply mean pooling over sequence dimension
+        case 3 where sequenceLengths.allSatisfy({ $0 == plan.maxTokenLength }):
           finalEmbeddings = mean(pooled, axis: 1)
-          finalEmbeddings.eval()
-
+        case 3:
+          let validTokens = which(mask.expandedDimensions(axis: -1), pooled, 0)
+          let tokenCounts = MLXArray(sequenceLengths, [sequenceLengths.count, 1])
+          finalEmbeddings = sum(validTokens, axis: 1) / tokenCounts
         default:
           throw EmbeddingError.unsupportedPoolingShape(pooled.shape)
         }
 
+        finalEmbeddings.eval()
         let batchVectors = finalEmbeddings.map { $0.asArray(Float.self) }
         guard batchVectors.count == plan.originalIndices.count else {
           throw EmbeddingError.vectorCountMismatch(
