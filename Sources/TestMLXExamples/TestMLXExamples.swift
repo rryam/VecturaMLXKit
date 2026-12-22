@@ -99,7 +99,9 @@ struct TestMLXExamples {
 
   private static func runRuntimeBenchmark() async throws {
     let adaptiveEnabled = ProcessInfo.processInfo.environment["VECTURA_MLX_ADAPTIVE_BATCHING"]
-      .map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().matchesAny(of: ["0", "false", "no", "off"]) }
+      .map {
+        !$0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().matchesAny(of: ["0", "false", "no", "off"])
+      }
       ?? true
     let modeLabel = adaptiveEnabled ? "adaptive" : "single-batch"
 
